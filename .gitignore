@@ -1,0 +1,26 @@
+# Secretos y configuracion local
+.env
+.env.*
+!.env.example
+
+# Respaldos con datos reales
+backups/*
+!backups/.gitkeep
+
+# Evidencias privadas que puedan contener datos o rutas personales
+
+
+# Node
+node_modules/
+npm-debug.log*
+
+# Sistema operativo / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+~$*
+
+# Test local utilizado para desarrollo. Puede contener rutas,
+# credenciales o configuraciones específicas del entorno.
+app/test/http.test.js

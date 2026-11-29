@@ -1,0 +1,68 @@
+-- Se ejecuta solo cuando el volumen MySQL está vacío.
+
+USE tpEVI_GPLC;
+
+CREATE TABLE IF NOT EXISTS tpEVI_GPLC_productos (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  sku VARCHAR(50) NOT NULL UNIQUE,
+  nombre VARCHAR(120) NOT NULL,
+  categoria VARCHAR(80) NOT NULL DEFAULT 'General',
+  stock INT UNSIGNED NOT NULL DEFAULT 0,
+  ubicacion VARCHAR(80) NOT NULL DEFAULT 'Sin asignar',
+  creado_en TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  actualizado_en TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_tpevi_gplc_producto_nombre (nombre)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS tpEVI_GPLC_tareas (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  titulo VARCHAR(160) NOT NULL,
+  descripcion TEXT,
+  estado ENUM('PENDIENTE', 'EN_PROCESO', 'COMPLETADA')
+    NOT NULL DEFAULT 'PENDIENTE',
+  prioridad ENUM('BAJA', 'MEDIA', 'ALTA')
+    NOT NULL DEFAULT 'MEDIA',
+  producto_id BIGINT UNSIGNED NULL,
+  creado_en TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  actualizado_en TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    ON UPDATE CURRENT_TIMESTAMP,
+
+  CONSTRAINT fk_tpevi_gplc_tarea_producto
+    FOREIGN KEY (producto_id)
+    REFERENCES tpEVI_GPLC_productos(id)
+    ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS tpEVI_GPLC_movimientos (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  producto_id BIGINT UNSIGNED NULL,
+  sku_producto VARCHAR(50) NOT NULL,
+  tipo ENUM('INGRESO', 'EGRESO') NOT NULL,
+  cantidad INT UNSIGNED NOT NULL,
+  stock_anterior INT UNSIGNED NOT NULL,
+  stock_nuevo INT UNSIGNED NOT NULL,
+  motivo VARCHAR(200) NOT NULL,
+  creado_en TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+  CONSTRAINT fk_tpevi_gplc_movimiento_producto
+    FOREIGN KEY (producto_id)
+    REFERENCES tpEVI_GPLC_productos(id)
+    ON DELETE SET NULL,
+
+  INDEX idx_tpevi_gplc_mov_fecha (creado_en)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS tpEVI_GPLC_bitacora (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  entidad VARCHAR(30) NOT NULL,
+  accion VARCHAR(30) NOT NULL,
+  registro_id BIGINT UNSIGNED NOT NULL,
+  actor VARCHAR(60) NOT NULL DEFAULT 'usuario_tpEVI_GPLC',
+  request_id VARCHAR(60) NOT NULL,
+  detalle JSON NOT NULL,
+  creado_en TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+  INDEX idx_tpevi_gplc_bitacora_fecha (creado_en),
+  INDEX idx_tpevi_gplc_bitacora_entidad (entidad, registro_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

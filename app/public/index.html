@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="tpEVI_GPLC - administración de productos, tareas e histórico de depósito">
+  <title>tpEVI_GPLC | Control de depósito</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#contenido">Ir al contenido</a>
+  <header class="topbar">
+    <div class="shell brand"><span class="brand-mark">GPLC</span><div><strong>tpEVI_GPLC</strong><small>Control de depósito · Entornos Virtualizados</small></div><span id="estado-api" class="online">Comprobando conexión...</span></div>
+  </header>
+  <main class="shell" id="contenido">
+    <section class="intro">
+      <div><p class="eyebrow">Panel de operaciones</p><h1>Todo en su lugar.</h1><p>Tu inventario, tus tareas y cada movimiento. En un mismo lugar.</p></div>
+      <button id="actualizar" class="secondary" type="button">↻ Actualizar datos</button>
+    </section>
+    <section class="summary" aria-label="Resumen de depósito">
+      <article><span>Productos registrados</span><strong id="kpi-productos">—</strong></article>
+      <article><span>Unidades en inventario</span><strong id="kpi-stock">—</strong></article>
+      <article><span>Tareas pendientes</span><strong id="kpi-tareas">—</strong></article>
+      <article><span>Eventos recientes (máx. 100)</span><strong id="kpi-eventos">—</strong></article>
+    </section>
+    <div id="mensaje" role="status" aria-live="polite"></div>
+    <nav class="tabs" aria-label="Secciones">
+      <button type="button" class="tab active" data-tab="productos">Productos</button>
+      <button type="button" class="tab" data-tab="tareas">Tareas</button>
+      <button type="button" class="tab" data-tab="movimientos">Movimientos</button>
+      <button type="button" class="tab" data-tab="bitacora">Historial</button>
+    </nav>
+    <section id="panel-productos" class="panel">
+      <div class="section-heading"><div><h2>Inventario de productos</h2><p>Para cambiar las existencias, usá los movimientos de ingreso y egreso.</p></div></div>
+      <div class="layout-two">
+        <section class="surface form-card" aria-label="Formulario de productos">
+          <h3 id="titulo-producto">Nuevo producto</h3>
+          <form id="form-producto">
+            <input type="hidden" id="producto-id">
+            <label for="producto-sku">Código SKU</label><input id="producto-sku" maxlength="50" required placeholder="TPEVI-004">
+            <label for="producto-nombre">Nombre</label><input id="producto-nombre" maxlength="120" required placeholder="Ej.: Cinta de embalar">
+            <label for="producto-categoria">Categoría</label><input id="producto-categoria" maxlength="80" value="General">
+            <label for="producto-ubicacion">Ubicación</label><input id="producto-ubicacion" maxlength="80" value="Sin asignar">
+            <label for="producto-stock">Stock inicial</label><input type="number" id="producto-stock" min="0" max="100000000" step="1" value="0" required>
+            <p class="hint">El stock inicial se carga solo al crear. Los ajustes posteriores quedan en Movimientos.</p>
+            <div class="button-row"><button type="submit">Guardar producto</button><button type="button" class="secondary" id="cancelar-producto">Cancelar</button></div>
+          </form>
+        </section>
+        <section class="inventory" aria-label="Productos registrados">
+          <div class="toolbar"><div><label for="buscar-productos">Buscar productos</label><input id="buscar-productos" type="search" placeholder="Nombre, SKU, categoría o ubicación"></div><div><label for="filtro-stock">Existencias</label><select id="filtro-stock"><option value="todos">Todos</option><option value="disponible">Con stock</option><option value="agotado">Sin stock</option></select></div></div>
+          <p id="conteo-productos" class="hint" aria-live="polite"></p>
+          <div id="tarjetas-productos" class="product-grid"></div>
+        </section>
+      </div>
+    </section>
+    <section id="panel-tareas" class="panel hidden">
+      <div class="section-heading"><h2>Organización de tareas</h2></div>
+      <div class="layout-two">
+        <section class="surface form-card"><h3 id="titulo-tarea">Nueva tarea</h3>
+          <form id="form-tarea">
+            <input type="hidden" id="tarea-id">
+            <label for="tarea-titulo">Título</label><input id="tarea-titulo" maxlength="160" required placeholder="Controlar inventario del pasillo A">
+            <label for="tarea-descripcion">Descripción</label><textarea id="tarea-descripcion" rows="3" maxlength="6000"></textarea>
+            <label for="tarea-estado">Estado</label><select id="tarea-estado"><option value="PENDIENTE">Pendiente</option><option value="EN_PROCESO">En proceso</option><option value="COMPLETADA">Completada</option></select>
+            <label for="tarea-prioridad">Prioridad</label><select id="tarea-prioridad"><option value="MEDIA">Media</option><option value="BAJA">Baja</option><option value="ALTA">Alta</option></select>
+            <label for="tarea-producto">Producto relacionado</label><select id="tarea-producto"><option value="">Ninguno</option></select>
+            <div class="button-row"><button type="submit">Guardar tarea</button><button type="button" class="secondary" id="cancelar-tarea">Cancelar</button></div>
+          </form>
+        </section>
+        <section class="surface table-card"><div class="table-scroll"><table><thead><tr><th>Tarea</th><th>Estado</th><th>Prioridad</th><th>Producto</th><th>Acciones</th></tr></thead><tbody id="tabla-tareas"></tbody></table></div></section>
+      </div>
+    </section>
+    <section id="panel-movimientos" class="panel hidden">
+      <div class="section-heading"><div><h2>Movimientos de stock</h2><p>Se registra cada ingreso o egreso y el stock anterior y posterior.</p></div></div>
+      <section class="surface table-card"><div class="table-scroll"><table><thead><tr><th>Fecha</th><th>SKU</th><th>Tipo</th><th>Cantidad</th><th>Antes → Después</th><th>Motivo</th></tr></thead><tbody id="tabla-movimientos"></tbody></table></div></section>
+    </section>
+    <section id="panel-bitacora" class="panel hidden">
+      <div class="section-heading"><div><h2>Bitácora de operaciones (MySQL)</h2><p>Auditoría de cambios con fecha, acción, registro e identificador de solicitud.</p></div></div>
+      <section class="surface table-card"><div class="table-scroll"><table><thead><tr><th>Fecha</th><th>Entidad</th><th>Acción</th><th>ID</th><th>Solicitud</th><th>Detalle registrado</th></tr></thead><tbody id="tabla-bitacora"></tbody></table></div></section>
+    </section>
+    <footer>tpEVI_GPLC · Proyecto educativo de laboratorio. Datos y contraseñas exclusivamente de demostración.</footer>
+  </main>
+  <dialog id="dialogo-movimiento" aria-labelledby="titulo-movimiento">
+    <form id="form-movimiento" class="form-card">
+      <p class="eyebrow">Ajuste de inventario</p><h2 id="titulo-movimiento">Movimiento de stock</h2>
+      <p id="resumen-movimiento" class="hint"></p>
+      <label for="movimiento-cantidad">Cantidad</label><input id="movimiento-cantidad" type="number" min="1" max="100000000" step="1" required value="1">
+      <label for="movimiento-motivo">Motivo</label><textarea id="movimiento-motivo" maxlength="200" rows="3" required></textarea>
+      <p id="error-movimiento" class="form-error" role="alert"></p>
+      <div class="button-row"><button type="submit">Registrar movimiento</button><button type="button" class="secondary" id="cerrar-movimiento">Cancelar</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

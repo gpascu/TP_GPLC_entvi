@@ -1,0 +1,137 @@
+name: tpevi_gplc
+
+services:
+  tpEVI_GPLC_mysql:
+    image: mysql:9
+    container_name: tpEVI_GPLC_mysql
+    restart: unless-stopped
+
+    environment:
+      MYSQL_DATABASE: tpEVI_GPLC
+      MYSQL_USER: tpEVI_GPLC_app
+      MYSQL_PASSWORD: ${TP_EVI_GPLC_DB_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${TP_EVI_GPLC_ROOT_PASSWORD}
+
+    volumes:
+      - tpEVI_GPLC_mysql_data:/var/lib/mysql
+      - ./db/init/01_tpEVI_GPLC_schema.sql:/docker-entrypoint-initdb.d/01_tpEVI_GPLC_schema.sql:ro
+
+    networks:
+      - tpEVI_GPLC_interna
+
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "MYSQL_PWD=\"$$MYSQL_PASSWORD\" mysql -h 127.0.0.1 -u\"$$MYSQL_USER\" \"$$MYSQL_DATABASE\" -Nse 'SELECT 1' >/dev/null 2>&1"
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 40s
+
+    logging: &tpEVI_GPLC_logs
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  tpEVI_GPLC_app:
+    build:
+      context: ./app
+      dockerfile: Dockerfile
+
+    image: tpevi_gplc_app:1.0.0
+    container_name: tpEVI_GPLC_app
+    restart: unless-stopped
+
+    init: true
+    read_only: true
+
+    security_opt:
+      - no-new-privileges:true
+
+    cap_drop:
+      - ALL
+
+    tmpfs:
+      - /tmp
+
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      DB_HOST: tpEVI_GPLC_mysql
+      DB_PORT: "3306"
+      DB_NAME: tpEVI_GPLC
+      DB_USER: tpEVI_GPLC_app
+      DB_PASSWORD: ${TP_EVI_GPLC_DB_PASSWORD}
+
+    expose:
+      - "3000"
+
+    depends_on:
+      tpEVI_GPLC_mysql:
+        condition: service_healthy
+
+    networks:
+      - tpEVI_GPLC_interna
+
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "require('http').get('http://127.0.0.1:3000/api/health',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+    logging: *tpEVI_GPLC_logs
+
+  tpEVI_GPLC_nginx:
+    image: nginx:1.31-alpine
+    container_name: tpEVI_GPLC_nginx
+    restart: unless-stopped
+
+    security_opt:
+      - no-new-privileges:true
+
+    ports:
+      - "${TP_EVI_GPLC_BIND_IP:-127.0.0.1}:${TP_EVI_GPLC_HTTP_PORT:-8080}:80"
+
+    volumes:
+      - ./nginx/tpEVI_GPLC.conf:/etc/nginx/conf.d/default.conf:ro
+
+    depends_on:
+      tpEVI_GPLC_app:
+        condition: service_healthy
+
+    networks:
+      - tpEVI_GPLC_publica
+      - tpEVI_GPLC_interna
+
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "wget -q -O /dev/null http://127.0.0.1/ || exit 1"
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+    logging: *tpEVI_GPLC_logs
+
+networks:
+  tpEVI_GPLC_publica:
+    driver: bridge
+
+  tpEVI_GPLC_interna:
+    driver: bridge
+    internal: true
+
+volumes:
+  tpEVI_GPLC_mysql_data:
