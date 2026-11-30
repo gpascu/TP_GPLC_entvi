@@ -6,6 +6,7 @@
 # Respaldos con datos reales
 backups/*
 !backups/.gitkeep
+/backup_antes.sql
 
 # Evidencias privadas que puedan contener datos o rutas personales
 
@@ -21,6 +22,6 @@ Thumbs.db
 .idea/
 ~$*
 
-# Test local utilizado para desarrollo. Puede contener rutas,
-# credenciales o configuraciones específicas del entorno.
+# Test local utilizado para desarrollo. Puede contener rutas
 app/test/http.test.js
+app/test/
