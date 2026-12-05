@@ -125,6 +125,32 @@ services:
 
     logging: *tpEVI_GPLC_logs
 
+  tpEVI_GPLC_rescate:
+    image: mysql:9
+    profiles: ["rescate"]
+    entrypoint: ["bash", "/scripts/rescate.sh"]
+
+    security_opt:
+      - no-new-privileges:true
+
+    environment:
+      ROOT_PASSWORD: ${TP_EVI_GPLC_ROOT_PASSWORD}
+
+    volumes:
+      - ./scripts/rescate.sh:/scripts/rescate.sh:ro
+      - ./backups:/backups
+
+    networks:
+      - tpEVI_GPLC_interna
+
+    depends_on:
+      tpEVI_GPLC_mysql:
+        condition: service_healthy
+      tpEVI_GPLC_nginx:
+        condition: service_healthy
+
+    logging: *tpEVI_GPLC_logs
+
 networks:
   tpEVI_GPLC_publica:
     driver: bridge

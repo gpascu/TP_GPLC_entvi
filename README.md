@@ -321,4 +321,10 @@ docs/
 backups/                  (local, no versionar los respaldos)
 ```
 
+## 13. BONUS: Botón de rescate 
+COMPLETAR DETALLES Y PASOS 
+
+
+
+
 El repositorio debe incluir los archivos necesarios para construir la aplicación, los scripts de inicialización, la configuración del proxy y el diagrama. No debe incluir el `.env` real, `node_modules` ni copias SQL con datos de trabajo. La regla `backups/*` del `.gitignore` excluye los archivos de esa carpeta; cualquier respaldo que quede fuera de ella, como `backup_antes.sql`, también debe excluirse antes de publicar.

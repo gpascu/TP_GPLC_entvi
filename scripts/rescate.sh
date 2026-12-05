@@ -1,48 +1,59 @@
 #!/usr/bin/env bash
-# Botón de rescate - automatiza el respaldo y la restauracion 
-# Uso: ./scripts/rescate.sh respaldar | verificar | restaurar
+# Boton de rescate - tpEVI_GPLC
+# Se ejecuta DENTRO de un contenedor (servicio tpEVI_GPLC_rescate de compose.yaml), por lo que
+# funciona igual en macOS, Windows y Linux. Uso:
+#   docker compose --profile rescate run --rm tpEVI_GPLC_rescate respaldar
+#   docker compose --profile rescate run --rm tpEVI_GPLC_rescate verificar
+#   docker compose --profile rescate run --rm tpEVI_GPLC_rescate restaurar
 #
-#   respaldar  : genera backups/tpEVI_GPLC_backup.sql y guarda los conteos de referencia
-#   verificar  : restaura el respaldo en un MySQL temporal (no toca el proyecto) y compara conteos
-#   restaurar  : reemplaza los datos del proyecto con el respaldo, tras verificarlo, y comprueba el resultado
+#   respaldar : genera /backups/tpEVI_GPLC_backup.sql y guarda los conteos de referencia
+#   verificar : restaura el respaldo en un MySQL temporal DENTRO de este contenedor y compara conteos
+#   restaurar : verifica, reemplaza las tablas de MySQL con el respaldo y comprueba /api/health y conteos
 set -euo pipefail
-cd "$(dirname "$0")/.."
 
 DB=tpEVI_GPLC
-MYSQL_C=tpEVI_GPLC_mysql
-APP_S=tpEVI_GPLC_app
-BK=backups/tpEVI_GPLC_backup.sql
-REF=backups/tpEVI_GPLC_backup.counts
-TMP_C=tpEVI_GPLC_rescate_test
-TMP_V=tpevi_gplc_rescate_data
+DB_HOST=tpEVI_GPLC_mysql
+WEB_HOST=tpEVI_GPLC_nginx
+BK=/backups/tpEVI_GPLC_backup.sql
+REF=/backups/tpEVI_GPLC_backup.counts
+export MYSQL_PWD="${ROOT_PASSWORD:?Falta ROOT_PASSWORD: revisa el archivo .env}"
 
 SQL="SELECT (SELECT COUNT(*) FROM tpEVI_GPLC_productos), (SELECT COUNT(*) FROM tpEVI_GPLC_tareas), (SELECT COUNT(*) FROM tpEVI_GPLC_movimientos), (SELECT COUNT(*) FROM tpEVI_GPLC_bitacora);"
 
-# Conteos de las cuatro tablas en el contenedor $1 (una línea: productos tareas movimientos bitácora)
-contar() {
-  docker exec "$1" sh -c 'MYSQL_PWD=$MYSQL_ROOT_PASSWORD mysql -h127.0.0.1 -uroot -N -B -D '"$DB"' -e "$0"' "$SQL" | tr '\t' ' '
+WORK=""
+SOCK=""
+
+# Conteos en el MySQL del proyecto (por la red interna)
+contar_remoto() {
+  mysql -h "$DB_HOST" -uroot -N -B -D "$DB" -e "$SQL" | tr '\t' ' '
 }
 
-# Espera a que MySQL acepte conexiones TCP (el servidor temporal de inicialización no las acepta)
-esperar_mysql() {
+# Cliente y administrador del MySQL temporal (root sin contrasena, solo por socket local)
+local_mysql() { env -u MYSQL_PWD mysql --no-defaults -uroot -S "$SOCK" "$@"; }
+local_admin() { env -u MYSQL_PWD mysqladmin --no-defaults -uroot -S "$SOCK" "$@"; }
+
+esperar_remoto() {
   for _ in $(seq 1 60); do
-    if docker exec "$1" sh -c 'MYSQL_PWD=$MYSQL_ROOT_PASSWORD mysqladmin -h127.0.0.1 -uroot ping' >/dev/null 2>&1; then
-      return 0
-    fi
+    if mysqladmin -h "$DB_HOST" -uroot ping >/dev/null 2>&1; then return 0; fi
     sleep 2
   done
-  echo "ERROR: MySQL de $1 no respondió a tiempo" >&2
+  echo "ERROR: MySQL ($DB_HOST) no respondio a tiempo" >&2
   return 1
 }
 
-limpiar_tmp() {
-  docker rm -f "$TMP_C" >/dev/null 2>&1 || true
-  docker volume rm "$TMP_V" >/dev/null 2>&1 || true
+limpiar_local() {
+  if [ -n "$WORK" ]; then
+    if [ -S "$SOCK" ]; then
+      local_admin shutdown >/dev/null 2>&1 || true
+      sleep 1
+    fi
+    rm -rf "$WORK"
+    WORK=""
+  fi
 }
+trap limpiar_local EXIT
 
-sha256() {
-  if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | cut -d' ' -f1; else sha256sum "$1" | cut -d' ' -f1; fi
-}
+sha256() { sha256sum "$1" | cut -d' ' -f1; }
 
 comparar() { # $1 = obtenido, $2 = esperado
   echo "  esperado (respaldo): $2"
@@ -55,44 +66,59 @@ comparar() { # $1 = obtenido, $2 = esperado
   fi
 }
 
+# Pide /api/health a Nginx por la red interna (HTTP simple, sin curl)
+web_sana() {
+  local linea
+  linea=$( { exec 3<>"/dev/tcp/$WEB_HOST/80" \
+    && printf 'GET /api/health HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3 \
+    && head -n1 <&3; } 2>/dev/null ) || true
+  case "$linea" in *" 200 "*) return 0 ;; *) return 1 ;; esac
+}
+
 cmd_respaldar() {
-  mkdir -p backups
-  docker exec "$MYSQL_C" sh -c 'MYSQL_PWD=$MYSQL_ROOT_PASSWORD mysqldump -uroot --single-transaction --set-gtid-purged=OFF --skip-masking-policies '"$DB"' > /tmp/rescate.sql'
-  docker cp "$MYSQL_C:/tmp/rescate.sql" "$BK"
-  docker exec "$MYSQL_C" rm -f /tmp/rescate.sql
-  contar "$MYSQL_C" > "$REF"
-  echo "Respaldo generado: $BK ($(wc -c < "$BK" | tr -d ' ') bytes)"
+  esperar_remoto
+  mysqldump -h "$DB_HOST" -uroot --single-transaction --set-gtid-purged=OFF --skip-masking-policies "$DB" > "$BK.tmp"
+  mv "$BK.tmp" "$BK"
+  contar_remoto > "$REF"
+  echo "Respaldo generado: backups/tpEVI_GPLC_backup.sql ($(wc -c < "$BK") bytes)"
   echo "SHA-256: $(sha256 "$BK")"
-  echo "Conteos de referencia (productos tareas movimientos bitácora): $(cat "$REF")"
+  echo "Conteos de referencia (productos tareas movimientos bitacora): $(cat "$REF")"
 }
 
 cmd_verificar() {
-  [ -s "$BK" ]  || { echo "ERROR: falta $BK o está vacío. Ejecutá: $0 respaldar" >&2; exit 1; }
-  [ -s "$REF" ] || { echo "ERROR: falta $REF. Ejecutá: $0 respaldar" >&2; exit 1; }
-  trap limpiar_tmp EXIT
-  limpiar_tmp
+  [ -s "$BK" ]  || { echo "ERROR: falta backups/tpEVI_GPLC_backup.sql o esta vacio. Ejecuta: respaldar" >&2; exit 1; }
+  [ -s "$REF" ] || { echo "ERROR: falta backups/tpEVI_GPLC_backup.counts. Ejecuta: respaldar" >&2; exit 1; }
   SECONDS=0
-  echo "Verificando el respaldo en un MySQL temporal..."
-  docker volume create "$TMP_V" >/dev/null
-  docker run -d --name "$TMP_C" -e MYSQL_ROOT_PASSWORD=admin -e MYSQL_DATABASE="$DB" \
-    -v "$TMP_V":/var/lib/mysql mysql:9 >/dev/null
-  esperar_mysql "$TMP_C"
-  docker cp "$BK" "$TMP_C:/tmp/backup.sql"
-  docker exec "$TMP_C" sh -c 'MYSQL_PWD=$MYSQL_ROOT_PASSWORD mysql -h127.0.0.1 -uroot '"$DB"' < /tmp/backup.sql'
-  local obtenido esperado
-  obtenido=$(contar "$TMP_C")
+  echo "Verificando el respaldo en un MySQL temporal dentro de este contenedor..."
+  WORK=$(mktemp -d)
+  SOCK="$WORK/mysql.sock"
+  chown mysql:mysql "$WORK"
+  mysqld --no-defaults --initialize-insecure --user=mysql --datadir="$WORK/data" >"$WORK/init.log" 2>&1 \
+    || { tail -n 20 "$WORK/init.log" >&2; exit 1; }
+  mysqld --no-defaults --user=mysql --datadir="$WORK/data" --socket="$SOCK" \
+    --skip-networking --mysqlx=OFF --skip-log-bin \
+    --pid-file="$WORK/mysqld.pid" --log-error="$WORK/error.log" >/dev/null 2>&1 &
+  for _ in $(seq 1 60); do
+    if local_admin ping >/dev/null 2>&1; then break; fi
+    sleep 1
+  done
+  local_admin ping >/dev/null 2>&1 || { echo "ERROR: el MySQL temporal no arranco" >&2; tail -n 20 "$WORK/error.log" >&2; exit 1; }
+  local_mysql -e "CREATE DATABASE \`$DB\`"
+  local_mysql "$DB" < "$BK"
+  local obtenido esperado rc=0
+  obtenido=$(local_mysql -N -B -D "$DB" -e "$SQL" | tr '\t' ' ')
   esperado=$(cat "$REF")
-  local rc=0
   comparar "$obtenido" "$esperado" || rc=$?
-  echo "  tiempo de verificación: ${SECONDS} s"
-  limpiar_tmp
+  echo "  tiempo de verificacion: ${SECONDS} s"
+  limpiar_local
   return $rc
 }
 
 cmd_restaurar() {
-  echo "Esto REEMPLAZA las tablas de $DB en $MYSQL_C con el contenido de $BK."
-  echo "Los datos cargados después del respaldo se pierden."
-  read -r -p "Escribí RESTAURAR para continuar: " resp
+  [ -t 0 ] || { echo "ERROR: restaurar necesita una terminal interactiva (no uses -T)" >&2; exit 1; }
+  echo "Esto REEMPLAZA las tablas de $DB en $DB_HOST con el contenido de backups/tpEVI_GPLC_backup.sql."
+  echo "Los datos cargados despues del respaldo se pierden."
+  read -r -p "Escribi RESTAURAR para continuar: " resp
   [ "$resp" = "RESTAURAR" ] || { echo "Cancelado."; exit 1; }
 
   # Nunca se restaura un respaldo que no se haya podido recuperar antes
@@ -100,30 +126,24 @@ cmd_restaurar() {
 
   SECONDS=0
   echo "Restaurando en el proyecto..."
-  docker compose stop "$APP_S"
-  docker cp "$BK" "$MYSQL_C:/tmp/backup.sql"
-  docker exec "$MYSQL_C" sh -c 'MYSQL_PWD=$MYSQL_ROOT_PASSWORD mysql -uroot '"$DB"' < /tmp/backup.sql'
-  docker exec "$MYSQL_C" rm -f /tmp/backup.sql
-  docker compose start "$APP_S"
+  esperar_remoto
+  mysql -h "$DB_HOST" -uroot "$DB" < "$BK"
 
-  local puerto
-  puerto=$(sed -n 's/^TP_EVI_GPLC_HTTP_PORT=//p' .env 2>/dev/null || true)
-  puerto=${puerto:-8080}
   local sano=0
   for _ in $(seq 1 30); do
-    if curl -fs "http://127.0.0.1:${puerto}/api/health" >/dev/null 2>&1; then sano=1; break; fi
+    if web_sana; then sano=1; break; fi
     sleep 2
   done
-  [ "$sano" = 1 ] || { echo "ERROR: /api/health no respondió tras restaurar" >&2; exit 1; }
+  [ "$sano" = 1 ] || { echo "ERROR: /api/health no respondio 200 tras restaurar" >&2; exit 1; }
   echo "  /api/health: OK"
 
-  comparar "$(contar "$MYSQL_C")" "$(cat "$REF")"
-  echo "  tiempo de recuperación (RTO medido): ${SECONDS} s"
+  comparar "$(contar_remoto)" "$(cat "$REF")"
+  echo "  tiempo de restauracion (etapa de importacion): ${SECONDS} s"
 }
 
 case "${1:-}" in
   respaldar) cmd_respaldar ;;
   verificar) cmd_verificar ;;
   restaurar) cmd_restaurar ;;
-  *) echo "Uso: $0 respaldar | verificar | restaurar" >&2; exit 2 ;;
+  *) echo "Uso: respaldar | verificar | restaurar" >&2; exit 2 ;;
 esac
