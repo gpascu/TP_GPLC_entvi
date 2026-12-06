@@ -322,8 +322,30 @@ backups/                  (local, no versionar los respaldos)
 ```
 
 ## 13. BONUS: Botón de rescate 
-COMPLETAR DETALLES Y PASOS 
 
+El servicio `tpEVI_GPLC_rescate` automatiza el respaldo y la recuperación de la base de datos y verifica el resultado. No arranca con `docker compose up`: solo cuando se lo pide con el profile `rescate`.
+
+Requisitos: el proyecto levantado (`docker compose up -d --build`) y algunos datos cargados desde la interfaz.
+
+**1. Generar el respaldo.** Guarda `backups/tpEVI_GPLC_backup.sql` y los conteos de referencia:
+
+    docker compose --profile rescate run --rm tpEVI_GPLC_rescate respaldar
+
+Resultado esperado: el tamaño del archivo, su SHA-256 y los conteos (productos, tareas, movimientos y bitácora).
+
+**2. Verificar que el respaldo se puede recuperar.** Lo restaura en un MySQL temporal dentro del propio contenedor, sin tocar el proyecto:
+
+    docker compose --profile rescate run --rm tpEVI_GPLC_rescate verificar
+
+Resultado esperado: `RESULTADO: OK, los conteos coinciden` y el tiempo en segundos.
+
+**3. Recuperar los datos del proyecto.** Pide escribir `RESTAURAR`, verifica el respaldo, lo importa en MySQL y comprueba `/api/health` y los conteos:
+
+    docker compose --profile rescate run --rm tpEVI_GPLC_rescate restaurar
+
+Resultado esperado: `/api/health: OK` y `RESULTADO: OK`.
+
+**Límites.** Los datos cargados después del último respaldo se pierden. La app sigue en ejecución durante la importación, porque el contenedor no tiene acceso a Docker. El respaldo queda en el mismo disco y no se sube a Git (`backups/` está en `.gitignore`).
 
 
 

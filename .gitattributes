@@ -1,0 +1,2 @@
+# Todos los archivos .sh son de texto y siempre tienen que terminar en LF
+*.sh text eol=lf
