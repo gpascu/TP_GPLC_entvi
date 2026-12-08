@@ -350,3 +350,133 @@ Resultado esperado: `/api/health: OK` y `RESULTADO: OK`.
 
 
 El repositorio debe incluir los archivos necesarios para construir la aplicación, los scripts de inicialización, la configuración del proxy y el diagrama. No debe incluir el `.env` real, `node_modules` ni copias SQL con datos de trabajo. La regla `backups/*` del `.gitignore` excluye los archivos de esa carpeta; cualquier respaldo que quede fuera de ella, como `backup_antes.sql`, también debe excluirse antes de publicar.
+
+## 14. BONUS: Dos réplicas, un servicio
+
+Como ampliación de la arquitectura del proyecto se incorporó la posibilidad de ejecutar dos instancias del servicio Node.js detrás del proxy inverso Nginx, aplicando el concepto de escalado horizontal.
+
+### 14.1 Modificaciones realizadas
+
+- `compose.yaml`: se eliminó el atributo `container_name` del servicio `tpEVI_GPLC_app` para permitir que Docker Compose genere automáticamente nombres diferentes para cada réplica.
+- `nginx/tpEVI_GPLC.conf`: se configuró la resolución dinámica de las direcciones IP de las réplicas mediante el DNS interno de Docker y el balanceo de carga mediante round-robin.
+- Se incorporó la cabecera HTTP `X-tpEVI-Backend` para identificar la instancia que atiende cada solicitud.
+
+No fue necesario modificar el código de la aplicación, el Dockerfile, el esquema de MySQL ni el script del botón de rescate.
+
+### 14.2 Arquitectura
+
+La arquitectura ampliada está compuesta por:
+
+| Componente | Cantidad | Función |
+| --- | --- | --- |
+| Nginx | 1 | Proxy inverso y balanceador de carga |
+| Node.js | 2 | Réplicas de la misma aplicación |
+| MySQL | 1 | Base de datos compartida |
+| Volumen MySQL | 1 | Almacenamiento persistente |
+| Servicio de rescate | Bajo demanda | Respaldo, verificación y restauración |
+
+Las dos réplicas utilizan la misma imagen, ejecutan el mismo código y acceden a una única base de datos MySQL mediante la red interna. Nginx continúa siendo el único servicio que publica un puerto en el anfitrión.
+
+### 14.3 Preparación del entorno de prueba
+
+Para las pruebas realizadas en Windows 11 se utiliza un proyecto Docker Compose independiente denominado `tpevi_gplc_replicas_win`, con el puerto HTTP 8083 y un volumen MySQL propio.
+
+Configurar las siguientes variables en el archivo `.env` local, manteniendo las credenciales correspondientes al entorno de laboratorio:
+
+```dotenv
+TP_EVI_GPLC_BIND_IP=127.0.0.1
+TP_EVI_GPLC_HTTP_PORT=8083
+```
+
+Antes de iniciar el proyecto, detener y retirar los contenedores de otras instalaciones que utilicen los mismos nombres fijos de MySQL y Nginx mediante `docker compose down`.
+
+No utilizar `docker compose down -v`, ya que eliminaría los volúmenes persistentes.
+
+### 14.4 Despliegue de las dos réplicas
+
+Validar la configuración:
+
+```sh
+docker compose -p tpevi_gplc_replicas_win config -q
+```
+
+Construir y levantar los servicios:
+
+```sh
+docker compose -p tpevi_gplc_replicas_win up -d --build --scale tpEVI_GPLC_app=2
+```
+
+Comprobar el estado:
+
+```sh
+docker compose -p tpevi_gplc_replicas_win ps
+```
+
+Deben aparecer cuatro contenedores correspondientes a tres servicios lógicos:
+
+- `tpEVI_GPLC_mysql`
+- `tpEVI_GPLC_nginx`
+- `tpevi_gplc_replicas_win-tpEVI_GPLC_app-1`
+- `tpevi_gplc_replicas_win-tpEVI_GPLC_app-2`
+
+Esperar hasta que todos estén en estado healthy.
+
+La aplicación estará disponible en:
+
+http://127.0.0.1:8083
+
+### 14.5 Verificación de Nginx
+
+Comprobar la sintaxis y la versión de Nginx:
+
+```sh
+docker compose -p tpevi_gplc_replicas_win exec tpEVI_GPLC_nginx nginx -t
+docker compose -p tpevi_gplc_replicas_win exec tpEVI_GPLC_nginx nginx -v
+```
+
+Consultar el endpoint de salud desde PowerShell:
+
+```powershell
+curl.exe -i http://127.0.0.1:8083/api/health
+```
+
+La respuesta esperada es HTTP 200, con conexión a MySQL y la cabecera `X-tpEVI-Backend`, que identifica la dirección interna del servidor Node.js que atendió la solicitud.
+
+### 14.6 Comprobación del balanceo de carga
+
+Desde PowerShell, realizar diez solicitudes consecutivas:
+
+```powershell
+1..10 | ForEach-Object {
+    $r = Invoke-WebRequest `
+        -Uri "http://127.0.0.1:8083/api/health" `
+        -UseBasicParsing
+
+    [PSCustomObject]@{
+        Solicitud = $_
+        HTTP = [int]$r.StatusCode
+        Backend = ($r.Headers["X-tpEVI-Backend"] -join ", ")
+    }
+}
+```
+
+Se espera obtener respuestas HTTP 200 procesadas por ambas réplicas.
+
+Las direcciones IP de los contenedores son asignadas dinámicamente por Docker y pueden variar entre instalaciones.
+
+### 14.7 Comprobación de la base de datos compartida
+
+Crear un producto desde la interfaz web y consultar repetidamente el endpoint `/api/productos`.
+
+```powershell
+curl.exe -i http://127.0.0.1:8083/api/productos
+```
+
+Comprobar que ambas réplicas puedan consultar el mismo producto, independientemente de cuál haya procesado su creación.
+
+### 14.8 Continuidad del servicio ante la caída de una réplica
+
+Detener únicamente una instancia de Node.js:
+
+```sh
+docker stop tpevi_gplc_re

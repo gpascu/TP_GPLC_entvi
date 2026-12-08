@@ -42,7 +42,7 @@ services:
       dockerfile: Dockerfile
 
     image: tpevi_gplc_app:1.0.0
-    container_name: tpEVI_GPLC_app
+    
     restart: unless-stopped
 
     init: true
